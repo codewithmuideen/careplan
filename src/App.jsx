@@ -224,22 +224,29 @@ const Inp = ({ label, value, onChange, placeholder, type="text", required, hint,
   </div>
 );
 
-const Textarea = ({ label, value, onChange, placeholder, rows=3 }) => (
+const Textarea = ({ label, value, onChange, placeholder, rows=3, required, error }) => (
   <div style={{ marginBottom:14 }}>
-    {label && <p style={s({ fontSize:11, fontWeight:700, color:C.muted, textTransform:"uppercase", letterSpacing:.5, marginBottom:5 })}>{label}</p>}
+    {label && <p style={s({ fontSize:11, fontWeight:700, color:C.muted, textTransform:"uppercase", letterSpacing:.5, marginBottom:5 })}>{label}{required && <span style={{ color:C.red }}> *</span>}</p>}
     <textarea value={value} onChange={onChange} placeholder={placeholder} rows={rows}
-      style={s({ width:"100%", background:C.surface, border:`1px solid ${C.border}`, borderRadius:10, padding:"9px 12px", color:C.text, fontSize:13, outline:"none", resize:"vertical", fontFamily:FONT, boxSizing:"border-box" })}
-      onFocus={e=>e.target.style.borderColor=C.accent} onBlur={e=>e.target.style.borderColor=C.border}/>
+      style={s({ width:"100%", background:C.surface, border:`1px solid ${error?C.red:C.border}`, borderRadius:10, padding:"9px 12px", color:C.text, fontSize:13, outline:"none", resize:"vertical", fontFamily:FONT, boxSizing:"border-box" })}
+      onFocus={e=>e.target.style.borderColor=C.accent} onBlur={e=>e.target.style.borderColor=error?C.red:C.border}/>
+    {error && <p style={s({ fontSize:11, color:C.red, marginTop:3 })}>⚠ {error}</p>}
   </div>
 );
 
-const Select = ({ label, value, onChange, options }) => (
+const Select = ({ label, value, onChange, options, required, error }) => (
   <div style={{ marginBottom:14 }}>
-    {label && <p style={s({ fontSize:11, fontWeight:700, color:C.muted, textTransform:"uppercase", letterSpacing:.5, marginBottom:5 })}>{label}</p>}
+    {label && <p style={s({ fontSize:11, fontWeight:700, color:C.muted, textTransform:"uppercase", letterSpacing:.5, marginBottom:5 })}>{label}{required && <span style={{ color:C.red }}> *</span>}</p>}
     <select value={value} onChange={onChange}
-      style={s({ width:"100%", background:C.surface, border:`1px solid ${C.border}`, borderRadius:10, padding:"9px 12px", color:C.text, fontSize:13, outline:"none", cursor:"pointer", boxSizing:"border-box" })}>
-      {options.map(o => <option key={o.value||o} value={o.value||o}>{o.label||o}</option>)}
+      style={s({ width:"100%", background:C.surface, border:`1px solid ${error?C.red:C.border}`, borderRadius:10, padding:"9px 12px", color:C.text, fontSize:13, outline:"none", cursor:"pointer", boxSizing:"border-box" })}>
+      {options.map(o => {
+        const isObj = o && typeof o === "object";
+        const v = isObj ? o.value : o;
+        const l = isObj ? o.label : o;
+        return <option key={v} value={v}>{l}</option>;
+      })}
     </select>
+    {error && <p style={s({ fontSize:11, color:C.red, marginTop:3 })}>⚠ {error}</p>}
   </div>
 );
 
@@ -284,6 +291,9 @@ function LoginScreen({ onLogin }) {
   const [showPass, setShowPass] = useState(false);
   const [showBeta, setShowBeta] = useState(false);
   const [betaForm, setBetaForm] = useState({ name:"", email:"", role:"", org:"", feedback:"" });
+  const [betaErrors, setBetaErrors] = useState({});
+  const [betaSubmitting, setBetaSubmitting] = useState(false);
+  const [betaSubmitError, setBetaSubmitError] = useState("");
   const [betaSent, setBetaSent] = useState(false);
 
   function handleLogin(e) {
@@ -302,10 +312,53 @@ function LoginScreen({ onLogin }) {
     setTimeout(() => { onLogin(user); setLoading(false); }, 600);
   }
 
-  function submitBeta(e) {
+  function validateBeta(f) {
+    const errs = {};
+    const name = f.name.trim();
+    const email = f.email.trim();
+    const feedback = f.feedback.trim();
+    if (!name) errs.name = "Please enter your full name.";
+    else if (name.length < 2) errs.name = "Name must be at least 2 characters.";
+    if (!email) errs.email = "Please enter your email address.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) errs.email = "Please enter a valid email address.";
+    if (!f.role) errs.role = "Please select your role.";
+    if (!feedback) errs.feedback = "Please tell us why you'd like to review the app.";
+    else if (feedback.length < 10) errs.feedback = "Please provide a bit more detail (at least 10 characters).";
+    return errs;
+  }
+
+  async function submitBeta(e) {
     if (e) e.preventDefault();
-    console.log("Beta registration:", betaForm);
-    setBetaSent(true);
+    setBetaSubmitError("");
+    const errs = validateBeta(betaForm);
+    setBetaErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setBetaSubmitting(true);
+    try {
+      const url = import.meta.env.VITE_SHEETS_URL;
+      if (!url) throw new Error("Submission endpoint is not configured. Please contact the site owner.");
+      const payload = {
+        timestamp: new Date().toISOString(),
+        name: betaForm.name.trim(),
+        email: betaForm.email.trim(),
+        role: betaForm.role,
+        organisation: betaForm.org.trim(),
+        feedback: betaForm.feedback.trim(),
+      };
+      // Apps Script Web Apps accept simple POSTs without preflight when using text/plain.
+      await fetch(url, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(payload),
+      });
+      setBetaSent(true);
+    } catch (err) {
+      setBetaSubmitError(err.message || "Submission failed. Please try again.");
+    } finally {
+      setBetaSubmitting(false);
+    }
   }
 
   return (
@@ -372,15 +425,16 @@ function LoginScreen({ onLogin }) {
                 <p style={s({ fontSize:12, color:C.muted })}>Semiu will be in touch with your access details.</p>
               </div>
             ) : (
-              <form onSubmit={submitBeta}>
+              <form onSubmit={submitBeta} noValidate>
                 <p style={s({ fontWeight:700, color:C.accent, marginBottom:14, fontSize:14 })}>Beta Reviewer Registration</p>
-                <Inp label="Full Name" value={betaForm.name} onChange={e=>setBetaForm(f=>({...f,name:e.target.value}))} placeholder="Your name" required/>
-                <Inp label="Email" value={betaForm.email} onChange={e=>setBetaForm(f=>({...f,email:e.target.value}))} placeholder="your@email.com" type="email" required/>
+                <Inp label="Full Name" value={betaForm.name} onChange={e=>setBetaForm(f=>({...f,name:e.target.value}))} placeholder="Your name" required error={betaErrors.name}/>
+                <Inp label="Email" value={betaForm.email} onChange={e=>setBetaForm(f=>({...f,email:e.target.value}))} placeholder="your@email.com" type="email" required error={betaErrors.email}/>
                 <Select label="Your Role" value={betaForm.role} onChange={e=>setBetaForm(f=>({...f,role:e.target.value}))}
-                  options={["","Care Worker / Support Worker","Senior Carer","Registered Nurse","Care Home Manager","Domiciliary Carer","Researcher / Academic","Other"]}/>
+                  options={[{value:"",label:"— Select your role —"},"Care Worker / Support Worker","Senior Carer","Registered Nurse","Care Home Manager","Domiciliary Carer","Researcher / Academic","Other"]} required error={betaErrors.role}/>
                 <Inp label="Organisation (optional)" value={betaForm.org} onChange={e=>setBetaForm(f=>({...f,org:e.target.value}))} placeholder="Your care home or organisation"/>
-                <Textarea label="Why do you want to review CareNote Pro?" value={betaForm.feedback} onChange={e=>setBetaForm(f=>({...f,feedback:e.target.value}))} placeholder="Tell us a bit about your interest…" rows={3}/>
-                <Btn full color={C.accent} type="submit" onClick={submitBeta}>Submit Registration</Btn>
+                <Textarea label="Why do you want to review CareNote Pro?" value={betaForm.feedback} onChange={e=>setBetaForm(f=>({...f,feedback:e.target.value}))} placeholder="Tell us a bit about your interest…" rows={3} required error={betaErrors.feedback}/>
+                {betaSubmitError && <p style={s({ fontSize:12, color:C.red, marginBottom:10, padding:8, background:C.red+"15", border:`1px solid ${C.red}55`, borderRadius:8 })}>⚠ {betaSubmitError}</p>}
+                <Btn full color={C.accent} type="submit" onClick={submitBeta} disabled={betaSubmitting}>{betaSubmitting ? "Submitting…" : "Submit Registration"}</Btn>
               </form>
             )}
           </div>
